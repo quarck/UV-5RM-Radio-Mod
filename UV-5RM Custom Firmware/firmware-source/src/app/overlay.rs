@@ -71,6 +71,9 @@ struct Ctx {
 
 static mut CTX: Option<Ctx> = None;
 static mut LOADED_ENTRY: Option<AppEntryFn> = None;
+/// The app was opened by a shortcut key, so leaving it returns to the radio
+/// screen rather than the app menu.
+static mut RETURN_TO_RADIO: bool = false;
 
 fn ctx() -> &'static mut Ctx {
     unsafe {
@@ -340,7 +343,11 @@ fn leave_app(app: &mut App, syst: &mut SYST) {
         ARENA_EXT = 0;
     }
     app.mode = Mode::AppMenu;
+    if unsafe { RETURN_TO_RADIO } {
+        app.mode = Mode::Standby;
+    }
     unsafe {
+        RETURN_TO_RADIO = false;
         APP_TX_ENABLED = false;
         APP_HOLDS_RX = false;
         APP_BACKLIGHT_HOLD = false;
@@ -401,6 +408,45 @@ fn handle_result(app: &mut App, syst: &mut SYST, result: AppResult) {
 }
 
 pub(crate) fn enter(app: &mut App, syst: &mut SYST, slot: u8) {
+    enter_with(app, syst, slot, &[], false);
+}
+
+/// Open the installed app called `name` from a shortcut key, with `handoff`
+/// waiting in the handoff buffer. Leaving it returns to the radio screen.
+/// Does nothing if no slot holds an app of that name.
+pub(crate) fn open_shortcut(
+    app: &mut App,
+    syst: &mut SYST,
+    name: &[u8],
+    handoff: &[u8],
+) {
+    if let Some(slot) = find_slot(app, name) {
+        enter_with(app, syst, slot, handoff, true);
+    }
+}
+
+fn find_slot(app: &mut App, name: &[u8]) -> Option<u8> {
+    for slot in 0..SLOT_COUNT {
+        if !slot_valid(app, slot) {
+            continue;
+        }
+        let hdr = peek_header(app, slot);
+        let end =
+            hdr.name.iter().position(|&b| b == 0).unwrap_or(hdr.name.len());
+        if &hdr.name[..end] == name {
+            return Some(slot);
+        }
+    }
+    None
+}
+
+fn enter_with(
+    app: &mut App,
+    syst: &mut SYST,
+    slot: u8,
+    handoff: &[u8],
+    to_radio: bool,
+) {
     match load_segment(app, slot, 0) {
         Ok(entry) => {
             unsafe {
@@ -409,11 +455,13 @@ pub(crate) fn enter(app: &mut App, syst: &mut SYST, slot: u8) {
 
                 LIST_CACHE = None;
                 HANDOFF_LEN = 0;
+                RETURN_TO_RADIO = to_radio;
                 APP_TX_ENABLED = false;
                 APP_HOLDS_RX = false;
                 APP_BACKLIGHT_HOLD = false;
             }
             app.mode = Mode::External(slot);
+            api_handoff_write(handoff.as_ptr(), handoff.len() as u16);
 
             // stop standby
             app.radio_mut().stop_for_app(syst);

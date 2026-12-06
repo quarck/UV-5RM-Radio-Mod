@@ -1,6 +1,7 @@
 use super::keyfn;
 use super::launcher;
 use super::modes;
+use super::overlay;
 use super::{
     digit_value, App, ChVfoMode, DigitInput, Mode, CHANNEL_INPUT_DIGITS,
     DUAL_STANDBY_HOLD_TICKS, RTONE_HZ_DIV_10, VFO_INPUT_DIGITS,
@@ -92,6 +93,10 @@ fn dispatch_tx_tone(app: &mut App, syst: &mut SYST, ev: KeyEvent) {
     }
 }
 
+/// Settings app handoff: magic, group 1 (ALL CHANNELS), quick edit of its item
+/// 0 (SQL). See `ACT_QUICK_EDIT` in `apps/settings/common.rs`.
+const SETTINGS_QUICK_SQL: [u8; 3] = [0xA5, 1, 0x80];
+
 fn dispatch_standby(app: &mut App, syst: &mut SYST, ev: KeyEvent) {
     app.dual_hold_ticks = DUAL_STANDBY_HOLD_TICKS;
 
@@ -145,6 +150,13 @@ fn dispatch_standby(app: &mut App, syst: &mut SYST, ev: KeyEvent) {
         KeyEventKind::Long => match ev.key {
             KeyId::Asterisk => app.key_lock = !app.key_lock,
             KeyId::Pound => scan::enter(app, syst),
+            KeyId::Vm => overlay::open_shortcut(
+                app,
+                syst,
+                b"SETTINGS",
+                &SETTINGS_QUICK_SQL,
+            ),
+            KeyId::Ab => overlay::open_shortcut(app, syst, b"SPECTRUM", &[]),
             KeyId::Side1 | KeyId::Side2 | KeyId::Band => {
                 let func = keyfn::from_u8(long_function(app, ev.key));
                 keyfn::invoke(app, syst, func);

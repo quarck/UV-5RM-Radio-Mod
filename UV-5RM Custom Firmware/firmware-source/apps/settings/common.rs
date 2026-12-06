@@ -74,6 +74,10 @@ pub const fn assert_seg_features() {
 const HANDOFF_MAGIC: u8 = 0xA5;
 const ACT_GROUPS: u8 = 0;
 const ACT_ITEMS: u8 = 1;
+/// `ACT_QUICK_EDIT | n` opens item `n` of the group already being edited, and
+/// leaves the app once the edit is saved or cancelled. The firmware sends it
+/// for its shortcut keys (`SETTINGS_QUICK_SQL` in `src/app/keys.rs`).
+const ACT_QUICK_EDIT: u8 = 0x80;
 
 fn handoff_put(api: &Api, group: usize, action: u8) {
     let buf = [HANDOFF_MAGIC, group as u8, action];
@@ -689,6 +693,8 @@ pub struct ItemsState {
     lon_input: DigitInput<7>,
     lat_neg: bool,
     lon_neg: bool,
+    /// Opened by a shortcut key: finishing the edit leaves the app.
+    quick: bool,
 }
 
 impl ItemsState {
@@ -707,6 +713,7 @@ impl ItemsState {
             lon_input: DigitInput::new(),
             lat_neg: false,
             lon_neg: false,
+            quick: false,
         }
     }
 
@@ -768,13 +775,26 @@ fn enter(api: &Api) -> AppResult {
     let phase = match handoff_take(api) {
         None => Phase::Groups { index: 0 },
         Some((gi, ACT_GROUPS)) => Phase::Groups { index: gi },
-        Some((gi, _)) => {
+        Some((gi, act)) => {
+            // The group's items live in another segment: pass the request on.
+            if GROUP_SEG[gi] != MY_SEG {
+                handoff_put(api, gi, act);
+                return AppResult::Chain(GROUP_SEG[gi]);
+            }
             let group = SETTINGS_GROUPS[gi];
             if group.items().is_empty() {
                 handoff_put(api, gi, ACT_GROUPS);
                 return AppResult::Chain(SEG_MENU);
             }
-            Phase::Items(ItemsState::new(api, group))
+            let mut st = ItemsState::new(api, group);
+            let index = (act & !ACT_QUICK_EDIT) as usize;
+            if act & ACT_QUICK_EDIT != 0 && index < group.items().len() {
+                st.index = index;
+                st.snapshot = current_value(api, &st, st.item());
+                st.editing = true;
+                st.quick = true;
+            }
+            Phase::Items(st)
         }
     };
     unsafe {
@@ -927,6 +947,9 @@ fn dispatch_items_scalar(
                 } else {
                     save_channel_item(api, st, item);
                 }
+                if st.quick {
+                    return Some(Phase::Exit);
+                }
             }
         }
         KEY_EXIT if kind == KIND_SINGLE => {
@@ -938,6 +961,9 @@ fn dispatch_items_scalar(
                     apply(api, st, item, st.snapshot);
                 }
                 st.editing = false;
+                if st.quick {
+                    return Some(Phase::Exit);
+                }
             } else {
                 return Some(back_to_groups(api, st.group_pos()));
             }
