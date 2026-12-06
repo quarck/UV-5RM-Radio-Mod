@@ -405,9 +405,6 @@ pub enum SettingItem {
     Offse,
     Beep,
     AutoLk,
-    Vox,
-    VoxLv,
-    VoxDly,
     Scrm,
     Rtone,
     Tail,
@@ -480,7 +477,7 @@ impl SettingsGroup {
             ],
             #[cfg(feature = "g_audio")]
             SettingsGroup::Sig => {
-                &[Beep, Vox, VoxLv, VoxDly, Rtone, Tail, Rptrl, Roge]
+                &[Beep, Rtone, Tail, Rptrl, Roge]
             }
             #[cfg(feature = "g_disp")]
             SettingsGroup::Display => &[Abr, AutoLk],
@@ -547,12 +544,6 @@ impl SettingItem {
 
             #[cfg(feature = "g_audio")]
             Beep => "BEEP",
-            #[cfg(feature = "g_audio")]
-            Vox => "VOX",
-            #[cfg(feature = "g_audio")]
-            VoxLv => "VOXLV",
-            #[cfg(feature = "g_audio")]
-            VoxDly => "VOXDLY",
             #[cfg(feature = "g_audio")]
             Rtone => "RTONE",
             #[cfg(feature = "g_audio")]
@@ -1246,12 +1237,6 @@ fn current_value(api: &Api, st: &ItemsState, item: SettingItem) -> i32 {
         #[cfg(feature = "g_audio")]
         Roge => st.settings.roger_tone as i32,
         #[cfg(feature = "g_audio")]
-        Vox => st.settings.vox_switch as i32,
-        #[cfg(feature = "g_audio")]
-        VoxLv => st.settings.vox_level as i32,
-        #[cfg(feature = "g_audio")]
-        VoxDly => st.settings.vox_delay as i32,
-        #[cfg(feature = "g_audio")]
         Rtone => st.settings.rtone as i32,
         #[cfg(feature = "g_audio")]
         Tail => st.settings.tail_elimination as i32,
@@ -1342,13 +1327,9 @@ fn adjust(api: &Api, st: &mut ItemsState, item: SettingItem, up: bool) {
         ChDisp => clamp_step(cur, up, 0, 2),
 
         #[cfg(feature = "g_audio")]
-        Beep | Tail | Vox => 1 - cur,
+        Beep | Tail => 1 - cur,
         #[cfg(feature = "g_audio")]
         Roge => clamp_step(cur, up, 0, 5),
-        #[cfg(feature = "g_audio")]
-        VoxDly => clamp_step(cur, up, 0, 15),
-        #[cfg(feature = "g_audio")]
-        VoxLv => clamp_step(cur, up, 1, 9),
         #[cfg(feature = "g_audio")]
         Rtone => clamp_step(cur, up, 0, 3),
         #[cfg(feature = "g_audio")]
@@ -1390,7 +1371,6 @@ fn adjust(api: &Api, st: &mut ItemsState, item: SettingItem, up: bool) {
 fn scalar_floor(item: SettingItem) -> i32 {
     match item {
         SettingItem::AniCall | SettingItem::RxCts | SettingItem::TxCts => -1,
-        SettingItem::VoxLv => 1,
         _ => 0,
     }
 }
@@ -1442,12 +1422,6 @@ fn apply(api: &Api, st: &mut ItemsState, item: SettingItem, v: i32) {
         Beep => st.settings.beeps_switch = v != 0,
         #[cfg(feature = "g_audio")]
         Roge => st.settings.roger_tone = v as u8,
-        #[cfg(feature = "g_audio")]
-        Vox => st.settings.vox_switch = v != 0,
-        #[cfg(feature = "g_audio")]
-        VoxLv => st.settings.vox_level = v as u8,
-        #[cfg(feature = "g_audio")]
-        VoxDly => st.settings.vox_delay = v as u8,
         #[cfg(feature = "g_audio")]
         Rtone => st.settings.rtone = v as u8,
         #[cfg(feature = "g_audio")]
@@ -1796,17 +1770,7 @@ fn value_text_for(
         ),
 
         #[cfg(feature = "g_audio")]
-        Beep | Tail | Vox => on_off(out, current_value(api, st, item)),
-        #[cfg(feature = "g_audio")]
-        VoxDly => {
-            let deci_s = 5 + current_value(api, st, item);
-            let mut w = Out::new(out);
-            w.u32((deci_s / 10) as u32, 1);
-            w.byte(b'.');
-            w.u32((deci_s % 10) as u32, 1);
-            w.str("S");
-            w.len
-        }
+        Beep | Tail => on_off(out, current_value(api, st, item)),
         #[cfg(feature = "g_audio")]
         Rptrl => {
             let v = current_value(api, st, item);

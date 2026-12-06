@@ -49,7 +49,6 @@ pub(super) struct Snapshot {
     is_transmitting: bool,
     power_save: bool,
     dual_standby: bool,
-    vox: bool,
     key_locked: bool,
     master_index: usize,
     dtmf_dial_active: bool,
@@ -125,12 +124,11 @@ impl Snapshot {
         self.tx_prohibited || self.no_channels_notice
     }
 
-    fn flags(&self) -> (bool, bool, bool, bool, bool) {
+    fn flags(&self) -> (bool, bool, bool, bool) {
         (
             self.is_transmitting,
             self.power_save,
             self.dual_standby,
-            self.vox,
             self.key_locked,
         )
     }
@@ -163,7 +161,6 @@ impl Snapshot {
             is_transmitting,
             power_save: app.power_save_active(),
             dual_standby: app.dual_standby_enabled(),
-            vox: app.vox_enabled(),
             key_locked: app.is_key_locked(),
             master_index,
             dtmf_dial_active: app.dtmf_dial_active(),
@@ -430,10 +427,6 @@ where
                 x += (label.len() as i32 + 1) * TINY_W;
             }
         }
-    }
-    if app.vox_enabled() {
-        text(lcd, "VOX", &FONT_5X8, x, baseline, AMBER);
-        x += 4 * TINY_W;
     }
     if app.is_key_locked() {
         icons::draw_padlock(lcd, x, 2, AMBER);

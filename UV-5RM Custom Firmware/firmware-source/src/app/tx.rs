@@ -2,10 +2,7 @@ use cortex_m::peripheral::SYST;
 
 use crate::device::radio::Power;
 
-use super::{
-    App, Mode, DUAL_STANDBY_HOLD_TICKS, TICKS_PER_SECOND,
-    VOX_HOLD_AFTER_PTT_TICKS,
-};
+use super::{App, Mode, DUAL_STANDBY_HOLD_TICKS, TICKS_PER_SECOND};
 
 fn resolve_ani_target(app: &mut App) -> Option<[u8; 3]> {
     if let Some(id) = app.ani_target_override {
@@ -84,10 +81,7 @@ pub(super) fn set_ptt(app: &mut App, syst: &mut SYST, pressed: bool) {
         } else {
             app.tx_prohibited = true;
         }
-    } else if pressed {
-        app.vox_active = false;
-        app.vox_work_dly = 0;
-    } else {
+    } else if !pressed {
         // PTT released.
         app.tx_prohibited = false;
         if app.transmitting {
@@ -98,9 +92,6 @@ pub(super) fn set_ptt(app: &mut App, syst: &mut SYST, pressed: bool) {
             let external = matches!(app.mode, Mode::External(_));
             app.radio.end_tx(syst, !external);
             app.dual_hold_ticks = DUAL_STANDBY_HOLD_TICKS;
-            app.vox_det_dly = VOX_HOLD_AFTER_PTT_TICKS;
-            app.vox_work_dly = 0;
-            app.vox_active = false;
         }
     }
 }

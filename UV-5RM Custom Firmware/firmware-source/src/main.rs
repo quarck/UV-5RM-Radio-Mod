@@ -464,10 +464,12 @@ fn main() -> ! {
             app.poll_blink();
             app.poll_scan(&mut cp.SYST);
 
-            if !app.power_save_active() {
+            // VOX is removed. The mic is sampled only for the TX meter:
+            // sampling mutes the speaker for 500 us, which chopped open RX
+            // audio into a rhythmic drilling noise.
+            if app.is_transmitting() {
                 let mic = app.radio_mut().read_mic_level(&mut cp.SYST);
                 app.set_mic_level(mic);
-                app.poll_vox(&mut cp.SYST, mic, rx_active);
             }
             app.poll_battery();
 

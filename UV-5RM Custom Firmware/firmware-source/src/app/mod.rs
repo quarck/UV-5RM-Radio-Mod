@@ -76,14 +76,6 @@ pub fn s_meter_over_s9_of(dbm: i32) -> i32 {
 
 pub const BATTERY_CAL_REFERENCE_CV: u16 = 760;
 
-const VOX_THRESHOLD_TABLE: [u8; 11] =
-    [127, 52, 62, 72, 84, 95, 106, 117, 125, 132, 140];
-const VOX_TX_HYSTERESIS: u8 = 8;
-const VOX_HOLD_AFTER_RX_TICKS: u8 = 150;
-const VOX_HOLD_AFTER_KEY_TICKS: u8 = 40;
-const VOX_HOLD_AFTER_TX_FAIL_TICKS: u8 = 120;
-const VOX_HOLD_AFTER_PTT_TICKS: u8 = 100;
-
 const RTONE_HZ_DIV_10: [u16; 4] = [100, 145, 175, 210];
 
 // Mode
@@ -146,9 +138,6 @@ pub struct App<'a> {
     tot_ticks: u16,
 
     key_idle_ticks: u16,
-    vox_det_dly: u8,
-    vox_work_dly: u8,
-    vox_active: bool,
     rtone_sounding: bool,
     rtone_self_keyed: bool,
 
@@ -358,9 +347,6 @@ impl<'a> App<'a> {
             dual_hold_ticks: DUAL_STANDBY_HOLD_TICKS,
             tot_ticks: 0,
             key_idle_ticks: 0,
-            vox_det_dly: 0,
-            vox_work_dly: 0,
-            vox_active: false,
             rtone_sounding: false,
             rtone_self_keyed: false,
             no_channels_ticks: 0,
@@ -684,54 +670,6 @@ impl<'a> App<'a> {
         }
     }
 
-    // VOX
-    pub fn poll_vox(
-        &mut self,
-        syst: &mut SYST,
-        mic_level: u8,
-        rx_active: bool,
-    ) {
-        if self.vox_det_dly > 0 {
-            self.vox_det_dly -= 1;
-        }
-        if self.vox_work_dly > 0 {
-            self.vox_work_dly -= 1;
-        }
-        if !self.settings.vox_switch {
-            return;
-        }
-        if self.mode != Mode::Standby || (!self.transmitting && rx_active) {
-            self.vox_det_dly = VOX_HOLD_AFTER_RX_TICKS;
-            return;
-        }
-        if self.vox_det_dly != 0 {
-            return;
-        }
-
-        let level = self.settings.vox_level.clamp(1, 9) as usize;
-        let mut threshold = VOX_THRESHOLD_TABLE[level];
-        if self.transmitting {
-            threshold = threshold.saturating_sub(VOX_TX_HYSTERESIS);
-        }
-
-        if mic_level > threshold {
-            self.vox_work_dly = 50 + self.settings.vox_delay.min(15) * 10;
-            if !self.transmitting {
-                self.set_ptt(syst, true);
-                if self.transmitting {
-                    self.vox_active = true;
-                } else {
-                    self.vox_det_dly = VOX_HOLD_AFTER_TX_FAIL_TICKS;
-                    self.vox_work_dly = 0;
-                }
-            }
-        }
-        if self.vox_active && self.vox_work_dly == 0 {
-            self.vox_active = false;
-            self.set_ptt(syst, false);
-        }
-    }
-
     // battery
     pub fn poll_battery(&mut self) {
         let raw12 = self.radio.read_battery_raw();
@@ -894,9 +832,6 @@ impl<'a> App<'a> {
 
     pub fn is_key_locked(&self) -> bool {
         self.key_lock
-    }
-    pub fn vox_enabled(&self) -> bool {
-        self.settings.vox_switch
     }
     pub fn master_index(&self) -> usize {
         self.master

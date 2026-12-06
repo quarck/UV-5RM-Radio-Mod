@@ -4,7 +4,6 @@ use super::modes;
 use super::{
     digit_value, App, ChVfoMode, DigitInput, Mode, CHANNEL_INPUT_DIGITS,
     DUAL_STANDBY_HOLD_TICKS, RTONE_HZ_DIV_10, VFO_INPUT_DIGITS,
-    VOX_HOLD_AFTER_KEY_TICKS,
 };
 use super::scan;
 use crate::device::keypad::{KeyEvent, KeyEventKind, KeyId};
@@ -20,7 +19,6 @@ pub(super) fn dispatch(app: &mut App, syst: &mut SYST, ev: KeyEvent) {
     }
 
     app.reset_key_idle();
-    app.vox_det_dly = VOX_HOLD_AFTER_KEY_TICKS;
     app.note_power_save_activity(syst);
     app.note_backlight_activity();
 
