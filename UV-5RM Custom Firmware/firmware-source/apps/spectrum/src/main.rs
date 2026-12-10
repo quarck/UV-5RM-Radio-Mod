@@ -518,6 +518,8 @@ fn start_listening(api: &Api, st: &mut State, bin: u16, freq: u32) {
     st.listen_max_raw = 0;
     st.listen_above_100us = now;
     st.listen_start_100us = now;
+    // Shown once: the status stays frozen while listening (see poll_listen).
+    st.listen_rssi = st.rssi_bins[bin as usize];
     st.status_dirty = true;
     (api.retune_rx)(freq, true);
     (api.set_af_out)(true);
@@ -535,8 +537,8 @@ fn poll_listen(api: &Api, st: &mut State) {
     let now = (api.uptime_100us)();
     let pos = st.listen_bin as usize;
     let rssi = (api.read_rssi)();
-    st.listen_rssi = rssi;
-    st.status_dirty = true;
+    // No status redraw here: every screen update is heard as a click in the
+    // audio, so the status line stays as start_listening drew it.
     if st.rssi_bins[pos] != BLACKLIST_SENTINEL {
         st.rssi_bins[pos] = rssi;
     }
