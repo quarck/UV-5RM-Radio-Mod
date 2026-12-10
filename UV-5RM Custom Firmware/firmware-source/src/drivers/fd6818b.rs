@@ -1301,6 +1301,17 @@ impl<'a> Fd6818<'a> {
         freq_hz: u32,
         level: u8,
     ) {
+        let (th_in, th_out) = self.squelch_thresholds(freq_hz, level);
+        self.write_reg(
+            syst,
+            REG_SQUELCH,
+            ((th_in as u16) << 8) | th_out as u16,
+        );
+    }
+
+    /// (open, close) RSSI thresholds for squelch `level` at `freq_hz`, from
+    /// the radio's calibration, in REG 0x78 units (0.5 dB steps).
+    pub fn squelch_thresholds(&self, freq_hz: u32, level: u8) -> (u8, u8) {
         let cal = &self.squelch_cal;
         let level = (level as usize).min(cal.th_in.len() - 1);
         let (th_in, th_out) = match Self::squelch_band_offset(freq_hz) {
@@ -1325,11 +1336,7 @@ impl<'a> Fd6818<'a> {
                 (th, th.saturating_sub(3))
             }
         };
-        self.write_reg(
-            syst,
-            REG_SQUELCH,
-            ((th_in as u16) << 8) | th_out as u16,
-        );
+        (th_in, th_out)
     }
 
     fn squelch_band_offset(freq_hz: u32) -> Option<(SqlBand, usize)> {

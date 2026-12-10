@@ -23,19 +23,6 @@ const CHIRP_TONES: [(u8, u8); 3] = [(90, 4), (135, 4), (180, 6)];
 
 const TONE_SETTLE_MS: u32 = 2;
 
-/// OpenGD77-style boot-tune note table: standard 12-tone equal temperament,
-/// A2=110Hz, values in `hz_div_10`. Index 0 is `tone_index` 1 (A2), so a
-/// boot-tune pair looks up `BOOT_TUNE_HZ_DIV_10[tone_index - 1]`.
-pub const BOOT_TUNE_HZ_DIV_10: [u16; 45] = [
-    11, 12, 12, 13, 14, 15, 16, 16, 17, 19, 20, 21, 22, 23, 25, 26, 28, 29, 31,
-    33, 35, 37, 39, 42, 44, 47, 49, 52, 55, 59, 62, 66, 70, 74, 78, 83, 88, 93,
-    99, 105, 111, 117, 124, 132, 140,
-];
-
-/// One period unit in an OpenGD77-style boot-tune `(tone_index, duration)`
-/// pair.
-const BOOT_TUNE_PERIOD_MS: u32 = 30;
-
 /// `txOffTone`: what plays right after PTT release, before the tail
 /// elimination tone (if any) and the return to RX.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -43,8 +30,6 @@ pub enum RogerTone {
     Off,
     /// roger beep
     Roger,
-    /// MDC1200 burst
-    Mdc1200,
     Coin,
     MorseK,
     Chirp,
@@ -54,7 +39,6 @@ impl RogerTone {
     pub fn from_u8(v: u8) -> RogerTone {
         match v {
             1 => RogerTone::Roger,
-            2 => RogerTone::Mdc1200,
             3 => RogerTone::Coin,
             4 => RogerTone::MorseK,
             5 => RogerTone::Chirp,
@@ -281,26 +265,6 @@ pub struct ChannelConfig {
     pub modulation: Modulation,
 }
 
-#[derive(Clone, Copy)]
-pub struct AniConfig {
-    pub machine_id: [u8; 3],
-    separator: u8,
-}
-
-/// Separator symbol table, indexed by the flash `separator` field (0-5):
-/// A, B, C, D, `*`, `#`.
-const SEPARATOR_SYMBOLS: [u8; 6] = [10, 11, 12, 13, 14, 15];
-
-impl AniConfig {
-    pub fn from_raw(machine_id: [u8; 3], separator_idx: u8) -> Self {
-        let separator_idx = if separator_idx > 5 { 4 } else { separator_idx };
-        AniConfig {
-            machine_id,
-            separator: SEPARATOR_SYMBOLS[separator_idx as usize],
-        }
-    }
-}
-
 pub struct Radio<'a> {
     pub(crate) fd6818: Fd6818<'a>,
     gpioa: &'a pac::Gpioa,
@@ -314,7 +278,6 @@ pub struct Radio<'a> {
     rptrl: u8,
     beeps_enabled: bool,
     roger_tone: RogerTone,
-    scramble_level: u8,
 
     rit_offset_hz: i32,
 
@@ -327,8 +290,6 @@ pub struct Radio<'a> {
     rssi_debounce: u8,
 
     tx_state: bool,
-
-    ani: AniConfig,
 
     tx_allowed: FreqRanges,
     monitor: bool,
@@ -343,7 +304,6 @@ impl<'a> Radio<'a> {
         gpiob: &'a pac::Gpiob,
         adc_regs: &'a pac::Adc,
         cfg: ChannelConfig,
-        ani: AniConfig,
     ) -> Self {
         Radio {
             fd6818,
@@ -357,7 +317,6 @@ impl<'a> Radio<'a> {
             rptrl: 0,
             beeps_enabled: true,
             roger_tone: RogerTone::Off,
-            scramble_level: 0,
             rit_offset_hz: 0,
             audio_open: false,
             sq_debounce: 0,
@@ -365,7 +324,6 @@ impl<'a> Radio<'a> {
             rssi_open: false,
             rssi_debounce: 0,
             tx_state: false,
-            ani,
             tx_allowed: FreqRanges::hardware(),
             monitor: false,
             speaker_on: false,
@@ -504,6 +462,15 @@ impl<'a> Radio<'a> {
         self.fd6818.set_squelch_level(syst, self.cfg.freq_hz, level);
     }
 
+    /// Signal level (raw RSSI, 1 dB steps) at which the squelch setting
+    /// opens at `freq_hz`; `None` at squelch 0, which is always open.
+    pub fn squelch_open_rssi(&self, freq_hz: u32) -> Option<u8> {
+        if self.sql_level == 0 {
+            return None;
+        }
+        Some(self.fd6818.squelch_thresholds(freq_hz, self.sql_level).0 / 2)
+    }
+
     pub fn set_tail_elimination(&mut self, enabled: bool) {
         self.tail_elimination = enabled;
     }
@@ -524,11 +491,6 @@ impl<'a> Radio<'a> {
         self.roger_tone = tone;
     }
 
-    /// Takes effect the next time the radio enters RX or TX.
-    pub fn set_scramble_value(&mut self, level: u8) {
-        self.scramble_level = level;
-    }
-
     pub fn set_rit_offset(&mut self, hz: i32) {
         self.rit_offset_hz = hz;
     }
@@ -547,21 +509,7 @@ impl<'a> Radio<'a> {
             delay::ms(syst, GAP_MS);
         }
         self.fd6818.exit_dtmf_mode(syst);
-        self.fd6818.set_scramble(syst, self.scramble_level);
         self.fd6818.enter_dtmf_mode(syst, false);
-    }
-
-    pub fn send_ani(&mut self, syst: &mut SYST, target: [u8; 3]) {
-        let digits = [
-            target[0],
-            target[1],
-            target[2],
-            self.ani.separator,
-            self.ani.machine_id[0],
-            self.ani.machine_id[1],
-            self.ani.machine_id[2],
-        ];
-        self.send_dtmf_digits(syst, &digits);
     }
 
     // tones
@@ -592,77 +540,6 @@ impl<'a> Radio<'a> {
         self.play_tone_sequence(syst, tones, true, false);
     }
 
-    /// Plays a boot-tune melody: `(tone_index, duration)` pairs,
-    /// `tone_index` 0 = rest (silence for `duration` periods), 1..=45
-    /// indexes `BOOT_TUNE_HZ_DIV_10`. A `(0, 0)` pair ends the tune early,
-    /// and so does any `tone_index` outside `0..=45`. Sidetone only (never
-    /// keys the transmitter) -- called once at boot, before the radio has
-    /// entered RX. See `bfk6-fw/src/device/radio.rs`'s copy of this function
-    /// for the full rationale (unchanged here).
-    pub fn play_boot_tune(
-        &mut self,
-        syst: &mut SYST,
-        tune: &[(u8, u8); 48],
-        mut should_abort: impl FnMut(&mut SYST) -> bool,
-    ) -> bool {
-        let mut speaker_connected = false;
-
-        for &(tone_index, duration) in tune {
-            if tone_index == 0 && duration == 0 {
-                break;
-            }
-            let hz_div_10 = if tone_index == 0 {
-                0 // rest
-            } else {
-                match BOOT_TUNE_HZ_DIV_10.get((tone_index - 1) as usize) {
-                    Some(&hz) => hz,
-                    None => break,
-                }
-            };
-            self.fd6818.tx_single_tone_on(syst, hz_div_10, false);
-            if !speaker_connected {
-                delay::ms(syst, TONE_SETTLE_MS);
-                self.set_speaker(true);
-                speaker_connected = true;
-            }
-
-            let mut remaining_ms = duration as u32 * BOOT_TUNE_PERIOD_MS;
-            while remaining_ms > 0 {
-                let slice = remaining_ms.min(BOOT_TUNE_PERIOD_MS);
-                delay::ms(syst, slice);
-                remaining_ms -= slice;
-                if should_abort(syst) {
-                    self.set_speaker(false);
-                    self.fd6818.tx_single_tone_off(syst, false);
-                    return true;
-                }
-            }
-        }
-        self.set_speaker(false);
-        self.fd6818.tx_single_tone_off(syst, false);
-
-        let state = if self.audio_open {
-            AfOutState::RxAudio
-        } else {
-            AfOutState::Mute
-        };
-        self.fd6818.set_af_out(
-            syst,
-            state,
-            self.cfg.wide_band,
-            self.cfg.modulation,
-        );
-        self.fd6818.set_scramble(syst, self.scramble_level);
-        self.set_speaker(self.audio_open);
-        false
-    }
-
-    fn play_mdc1200_tone(&mut self, syst: &mut SYST) {
-        self.fd6818.enter_mdc1200_mode(syst);
-        self.fd6818.mdc1200_tone_tx(syst);
-        self.fd6818.exit_mdc1200_mode(syst);
-    }
-
     fn play_tone_sequence(
         &mut self,
         syst: &mut SYST,
@@ -684,7 +561,6 @@ impl<'a> Radio<'a> {
             self.set_speaker(false);
         }
         self.fd6818.tx_single_tone_off(syst, key_tx);
-        self.fd6818.set_scramble(syst, self.scramble_level);
 
         let state = if self.audio_open {
             AfOutState::RxAudio
@@ -697,7 +573,6 @@ impl<'a> Radio<'a> {
             self.cfg.wide_band,
             self.cfg.modulation,
         );
-        self.fd6818.set_scramble(syst, self.scramble_level);
         if local_speaker {
             self.set_speaker(self.audio_open);
         }
@@ -709,7 +584,6 @@ impl<'a> Radio<'a> {
 
     pub fn rtone_off(&mut self, syst: &mut SYST) {
         self.fd6818.tx_single_tone_off(syst, true);
-        self.fd6818.set_scramble(syst, self.scramble_level);
     }
 
     /// Local-only sidetone
@@ -721,7 +595,6 @@ impl<'a> Radio<'a> {
     pub fn sidetone_off(&mut self, syst: &mut SYST) {
         self.set_speaker(false);
         self.fd6818.tx_single_tone_off(syst, false);
-        self.fd6818.set_scramble(syst, self.scramble_level);
     }
 
     pub fn toggle_monitor(&mut self) {
@@ -810,9 +683,6 @@ impl<'a> Radio<'a> {
     }
 
     pub fn stop_for_app(&mut self, syst: &mut SYST) {
-        // An app gets a clean audio path; leaving it re-enters RX, which
-        // restores the channel's scramble.
-        self.fd6818.set_scramble(syst, 0);
         self.fd6818.set_af_out(
             syst,
             AfOutState::Mute,
@@ -871,7 +741,6 @@ impl<'a> Radio<'a> {
         self.fd6818.set_tx_band_off(syst);
         self.fd6818.power_rx(syst);
         self.rf_parked = false;
-        self.fd6818.set_scramble(syst, self.scramble_level);
         let tuned_freq_hz = if matches!(
             self.cfg.modulation,
             Modulation::Usb | Modulation::Cw
@@ -935,7 +804,6 @@ impl<'a> Radio<'a> {
         self.fd6818.set_frequency_hz(syst, self.cfg.tx_freq_hz);
         self.fd6818.set_wide_bandwidth(syst, self.cfg.wide_band);
         self.fd6818.set_subaudio_tx(syst, self.cfg.subaudio_tx);
-        self.fd6818.set_scramble(syst, self.scramble_level);
         self.fd6818.apply_tx_mic_gain(syst);
         self.fd6818.tx_on(syst);
         self.fd6818.pa_enable(syst, self.cfg.power);
@@ -953,7 +821,6 @@ impl<'a> Radio<'a> {
         match if roger { self.roger_tone } else { RogerTone::Off } {
             RogerTone::Off => {}
             RogerTone::Roger => self.play_roger_tone(syst, &ROGER_TONES),
-            RogerTone::Mdc1200 => self.play_mdc1200_tone(syst),
             RogerTone::Coin => self.play_roger_tone(syst, &COIN_TONES),
             RogerTone::MorseK => self.play_roger_tone(syst, &MORSE_K_TONES),
             RogerTone::Chirp => self.play_roger_tone(syst, &CHIRP_TONES),

@@ -46,6 +46,7 @@ pub(super) fn dispatch(app: &mut App, syst: &mut SYST, ev: KeyEvent) {
         Mode::Standby => dispatch_standby(app, syst, ev),
         Mode::AppMenu => dispatch_app_menu(app, syst, ev),
         Mode::Scan => scan::dispatch(app, syst, ev),
+        Mode::Spectrum => super::spectrum::dispatch(app, syst, ev),
         Mode::ModeMenu => modes::dispatch_menu(app, syst, ev),
         Mode::RangeInput => modes::dispatch_range(app, syst, ev),
         Mode::External(slot) => {
@@ -156,7 +157,7 @@ fn dispatch_standby(app: &mut App, syst: &mut SYST, ev: KeyEvent) {
                 b"SETTINGS",
                 &SETTINGS_QUICK_SQL,
             ),
-            KeyId::Ab => overlay::open_shortcut(app, syst, b"SPECTRUM", &[]),
+            KeyId::Ab => super::spectrum::enter(app, syst),
             KeyId::Side1 | KeyId::Side2 | KeyId::Band => {
                 let func = keyfn::from_u8(long_function(app, ev.key));
                 keyfn::invoke(app, syst, func);

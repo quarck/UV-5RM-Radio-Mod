@@ -1,6 +1,5 @@
 use super::{TextBuf, SCREEN_H, SCREEN_W};
 use crate::flash_map::{self, Settings};
-use core::fmt::Write as _;
 use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::mono_font::{
     ascii::{FONT_6X10, FONT_9X18},
@@ -139,7 +138,7 @@ where
     D: DrawTarget<Color = Rgb565>,
 {
     let mut line: TextBuf<8> = TextBuf::new();
-    write!(line, "{}.{:02}V", voltage_cv / 100, voltage_cv % 100).ok();
+    line.u(voltage_cv as u32 / 100).s(".").u0(voltage_cv as u32 % 100, 2).s("V");
     let line = line.as_str();
     text_big(lcd, line, centered(line, BIG_W), GAUGE_Y, FG);
 
@@ -179,7 +178,7 @@ where
     //     other => write!(chip, "RFIC {other:04X}"),
     // }
     //     .ok();
-    write!(chip, "0x{chip_id:04X}").ok();
+    chip.s("0x").num(chip_id as u32, 4, b'0', 16);
     text_small(lcd, chip.as_str(), 7, FOOTER_BASELINE, DIM);
 
     let ver = crate::app::FIRMWARE_VERSION;

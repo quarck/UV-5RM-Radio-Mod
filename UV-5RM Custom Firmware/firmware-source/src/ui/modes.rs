@@ -2,7 +2,6 @@ use super::backdrop::draw_backdrop;
 use super::list::{draw_list, Cache, ListSource};
 use super::{TextBuf, SCREEN_H};
 use crate::app::{self, band_count, band_label, label_str, menu_row, BAND_NAME};
-use core::fmt::Write as _;
 use embedded_graphics::mono_font::ascii::{FONT_6X10, FONT_9X18};
 use embedded_graphics::mono_font::MonoTextStyle;
 use embedded_graphics::pixelcolor::Rgb565;
@@ -30,21 +29,21 @@ impl<'a, 'b> ListSource for ModeSource<'a, 'b> {
         self.app.storage_mut().read_raw(addr, buf);
     }
 
-    fn label(&mut self, index: usize, w: &mut dyn core::fmt::Write) {
+    fn label(&mut self, index: usize, w: &mut dyn crate::ui::Sink) {
         if index == 0 {
-            let _ = w.write_str("ALL");
+            let _ = w.put("ALL");
         } else if index <= self.count as usize {
             if let Some(l) = band_label(self.app.storage_mut(), index as u8) {
-                let _ = w.write_str(label_str(&l[..BAND_NAME]));
+                let _ = w.put(label_str(&l[..BAND_NAME]));
             }
         } else {
-            let _ = w.write_str("CUSTOM RANGE");
+            let _ = w.put("CUSTOM RANGE");
         }
     }
 
-    fn value(&mut self, index: usize, w: &mut dyn core::fmt::Write) -> bool {
+    fn value(&mut self, index: usize, w: &mut dyn crate::ui::Sink) -> bool {
         if index == self.current {
-            let _ = w.write_str("*");
+            let _ = w.put("*");
             true
         } else {
             false
@@ -141,15 +140,19 @@ where
     for (stage, label, hz, y) in [(0u8, "START", lo, 40), (1u8, "STOP", hi, 66)] {
         let mut value: TextBuf<8> = TextBuf::new();
         if snap.stage == stage && snap.typed_len > 0 {
-            write!(value, "{}", typed.as_str()).ok();
+            value.s(typed.as_str());
         } else {
-            write!(value, "{}.{:03}", hz / 1_000_000, hz / 1000 % 1000).ok();
+            value.u(hz / 1_000_000).s(".").u0(hz / 1000 % 1000, 3);
         }
         field(lcd, label, value.as_str(), y, snap.stage == stage);
     }
 
     let mut step: TextBuf<20> = TextBuf::new();
-    write!(step, "STEP {}.{:02} KHZ UP/DN", snap.step / 100, snap.step % 100).ok();
+    step.s("STEP ")
+        .u(snap.step as u32 / 100)
+        .s(".")
+        .u0(snap.step as u32 % 100, 2)
+        .s(" KHZ UP/DN");
     small(lcd, step.as_str(), 90, FG);
 
     if snap.err {

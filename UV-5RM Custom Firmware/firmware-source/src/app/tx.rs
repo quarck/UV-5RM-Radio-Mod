@@ -4,15 +4,6 @@ use crate::device::radio::Power;
 
 use super::{App, Mode, DUAL_STANDBY_HOLD_TICKS, TICKS_PER_SECOND};
 
-fn resolve_ani_target(app: &mut App) -> Option<[u8; 3]> {
-    if let Some(id) = app.ani_target_override {
-        return Some(id);
-    }
-    let idx = app.sides[app.master].ani_target?;
-    let contact = app.storage.read_contact(idx);
-    (!contact.is_empty()).then(|| contact.id())
-}
-
 fn reload_pa_calibration(app: &mut App, tx_freq_hz: u32, power: Power) {
     app.radio
         .apply_pa_calibration(&mut app.storage, tx_freq_hz, power);
@@ -24,6 +15,10 @@ pub(super) fn set_ptt(app: &mut App, syst: &mut SYST, pressed: bool) {
     if pressed && !app.transmitting {
         // An overlay app owns the radio config while it runs, so reloading
         // the VFO side config here would undo it.
+        // PTT leaves the spectrum and transmits on the master VFO.
+        if app.mode == Mode::Spectrum {
+            super::spectrum::exit(app, syst);
+        }
         let external = matches!(app.mode, Mode::External(_));
         if app.mode != Mode::Standby && !external {
             return;
@@ -56,7 +51,6 @@ pub(super) fn set_ptt(app: &mut App, syst: &mut SYST, pressed: bool) {
             app.radio.set_subaudio_tx(s.cfg.subaudio_tx);
             app.radio.set_subaudio_rx(s.cfg.subaudio_rx);
             app.radio.set_modulation(s.cfg.modulation);
-            app.radio.set_scramble_value(s.scramble);
             (tx_freq_hz, power)
         };
         reload_pa_calibration(app, tx_freq_hz, power);
@@ -65,17 +59,8 @@ pub(super) fn set_ptt(app: &mut App, syst: &mut SYST, pressed: bool) {
             app.tot_ticks = 0;
             app.tx_prohibited = false;
             if let Some(dial) = app.dtmf_dial.take() {
-                let digits = &dial.digits[..dial.len];
-                if dial.len == 3 {
-                    let target = [digits[0], digits[1], digits[2]];
-                    app.ani_target_override = Some(target);
-                    app.radio.send_ani(syst, target);
-                } else if dial.len > 0 {
-                    app.radio.send_dtmf_digits(syst, digits);
-                }
-            } else if app.settings.ani_tx && !external {
-                if let Some(target) = resolve_ani_target(app) {
-                    app.radio.send_ani(syst, target);
+                if dial.len > 0 {
+                    app.radio.send_dtmf_digits(syst, &dial.digits[..dial.len]);
                 }
             }
         } else {

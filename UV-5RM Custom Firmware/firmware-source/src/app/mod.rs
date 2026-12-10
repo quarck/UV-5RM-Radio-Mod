@@ -9,6 +9,7 @@ mod scan;
 mod settings;
 mod side;
 mod side_ops;
+pub(crate) mod spectrum;
 mod tx;
 
 use convert::*;
@@ -78,6 +79,8 @@ pub enum Mode {
     RangeInput,
     /// running external app from spi flash
     External(u8),
+    /// spectrum bars in the lower half of the main screen
+    Spectrum,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -134,11 +137,6 @@ pub struct App<'a> {
     /// Ticks remaining to show the "NO CHANNELS" overlay after a VFO/Channel
     /// toggle finds nothing programmed. 0 = not showing.
     no_channels_ticks: u16,
-    /// Runtime "current call target" override:
-    /// sticky across PTTs, set by a 3-digit manual DTMF dial, cleared
-    /// whenever the active channel changes. Falls back to the side's own
-    /// `ani_target` (a contact-table index) when `None`.
-    ani_target_override: Option<[u8; 3]>,
     /// `Some` while the standby DTMF dial input box (`*` key) is open;
     /// `None` the rest of the time (normal standby display).
     dtmf_dial: Option<DigitInput<DTMF_DIAL_MAX_DIGITS>>,
@@ -161,6 +159,7 @@ pub struct App<'a> {
     bl_idle_ticks: u16,
 
     scan: scan::ScanState,
+    spectrum: spectrum::SpectrumState,
 
     /// fm radio chip drvier
     /// keep for overlay::api_fm_*
@@ -304,7 +303,6 @@ impl<'a> App<'a> {
         radio.set_subaudio_tx(sides[0].cfg.subaudio_tx);
         radio.set_subaudio_rx(sides[0].cfg.subaudio_rx);
         radio.set_modulation(sides[0].cfg.modulation);
-        radio.set_scramble_value(sides[0].scramble);
 
         let mut app = App {
             radio,
@@ -339,7 +337,6 @@ impl<'a> App<'a> {
             rtone_sounding: false,
             rtone_self_keyed: false,
             no_channels_ticks: 0,
-            ani_target_override: None,
             dtmf_dial: None,
             battery_cal,
             battery_bars: 4,
@@ -357,6 +354,7 @@ impl<'a> App<'a> {
             bl_idle_ticks: settings.backlight_time as u16
                 * BACKLIGHT_STEP_TICKS,
             scan: scan::ScanState::new(),
+            spectrum: spectrum::SpectrumState::new(),
             fm_radio,
             utc_secs: bf5rh_abi::UTC_NOT_SET,
             utc_frac: 0,
@@ -774,7 +772,7 @@ impl<'a> App<'a> {
     pub fn launcher_label_at(
         &mut self,
         index: usize,
-        w: &mut dyn core::fmt::Write,
+        w: &mut dyn crate::ui::Sink,
     ) {
         launcher::label_at(self, index, w);
     }
@@ -889,6 +887,12 @@ impl<'a> App<'a> {
         self.radio.poll_squelch(syst, db);
     }
 
+    pub fn poll_spectrum(&mut self, syst: &mut SYST) {
+        spectrum::poll(self, syst);
+    }
+    pub fn spectrum(&self) -> &spectrum::SpectrumState {
+        &self.spectrum
+    }
     pub fn poll_scan(&mut self, syst: &mut SYST) {
         scan::poll(self, syst);
     }

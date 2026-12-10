@@ -60,14 +60,93 @@ impl<const N: usize> TextBuf<N> {
     }
 }
 
-impl<const N: usize> core::fmt::Write for TextBuf<N> {
-    fn write_str(&mut self, s: &str) -> core::fmt::Result {
-        let bytes = s.as_bytes();
-        let space = N - self.len;
-        let n = bytes.len().min(space);
-        self.buf[self.len..self.len + n].copy_from_slice(&bytes[..n]);
-        self.len += n;
-        Ok(())
+/// Where text goes, in place of `core::fmt::Write`: the firmware formats
+/// its own numbers (see `TextBuf::num`), so none of the `core::fmt`
+/// machinery is linked.
+pub trait Sink {
+    fn put(&mut self, s: &str);
+}
+
+impl<const N: usize> Sink for TextBuf<N> {
+    fn put(&mut self, s: &str) {
+        self.len = push_bytes(&mut self.buf, self.len, s.as_bytes());
+    }
+}
+
+/// Appends what fits of `bytes` at `len`; returns the new length.
+fn push_bytes(buf: &mut [u8], len: usize, bytes: &[u8]) -> usize {
+    let n = bytes.len().min(buf.len() - len);
+    buf[len..len + n].copy_from_slice(&bytes[..n]);
+    len + n
+}
+
+/// Appends `v` in `base` (10, 8 or 16, upper case), padded on the left with
+/// `fill` to at least `width` characters; returns the new length.
+#[inline(never)]
+fn push_num(
+    buf: &mut [u8],
+    len: usize,
+    mut v: u32,
+    width: u8,
+    fill: u8,
+    base: u32,
+) -> usize {
+    let mut tmp = [0u8; 11]; // u32::MAX in octal
+    let mut i = tmp.len();
+    loop {
+        i -= 1;
+        let d = (v % base) as u8;
+        tmp[i] = if d < 10 { b'0' + d } else { b'A' - 10 + d };
+        v /= base;
+        if v == 0 {
+            break;
+        }
+    }
+    while tmp.len() - i < width as usize && i > 0 {
+        i -= 1;
+        tmp[i] = fill;
+    }
+    push_bytes(buf, len, &tmp[i..])
+}
+
+impl<const N: usize> TextBuf<N> {
+    #[inline(always)]
+    pub fn s(&mut self, s: &str) -> &mut Self {
+        self.put(s);
+        self
+    }
+
+    #[inline(always)]
+    pub fn ch(&mut self, c: u8) -> &mut Self {
+        self.len = push_bytes(&mut self.buf, self.len, &[c]);
+        self
+    }
+
+    #[inline(always)]
+    pub fn num(&mut self, v: u32, width: u8, fill: u8, base: u32) -> &mut Self {
+        self.len = push_num(&mut self.buf, self.len, v, width, fill, base);
+        self
+    }
+
+    /// Decimal.
+    #[inline(always)]
+    pub fn u(&mut self, v: u32) -> &mut Self {
+        self.num(v, 0, b'0', 10)
+    }
+
+    /// Decimal, zero-padded to `width` digits.
+    #[inline(always)]
+    pub fn u0(&mut self, v: u32, width: u8) -> &mut Self {
+        self.num(v, width, b'0', 10)
+    }
+
+    /// Signed decimal.
+    #[inline(always)]
+    pub fn i(&mut self, v: i32) -> &mut Self {
+        if v < 0 {
+            self.ch(b'-');
+        }
+        self.u(v.unsigned_abs())
     }
 }
 
@@ -96,13 +175,12 @@ fn draw_stack_probe<D>(lcd: &mut D)
 where
     D: DrawTarget<Color = Rgb565>,
 {
-    use core::fmt::Write;
     use embedded_graphics::mono_font::{ascii::FONT_6X10, MonoTextStyle};
     use embedded_graphics::text::Text;
 
     let (used, free) = crate::hal::stackprobe::high_water();
     let mut t: TextBuf<16> = TextBuf::new();
-    let _ = write!(t, "U{used} F{free}");
+    t.s("U").u(used).s(" F").u(free);
 
     let y = SCREEN_H - 10;
     clear_strip(lcd, y, 10);

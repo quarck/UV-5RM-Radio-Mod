@@ -14,7 +14,6 @@ pub(super) fn push_watching_config(app: &mut App) {
     app.radio.set_subaudio_tx(s.cfg.subaudio_tx);
     app.radio.set_subaudio_rx(s.cfg.subaudio_rx);
     app.radio.set_modulation(s.cfg.modulation);
-    app.radio.set_scramble_value(s.scramble);
 }
 
 pub(super) fn apply_watching_to_radio(app: &mut App, syst: &mut SYST) {
@@ -137,14 +136,12 @@ pub(super) fn toggle_vfo_channel(app: &mut App, syst: &mut SYST) {
     }
 
     app.input.clear();
-    app.ani_target_override = None;
     sync_watching_to_master(app, syst);
 }
 
 pub(super) fn switch_side(app: &mut App, syst: &mut SYST) {
     app.master = 1 - app.master;
     app.input.clear();
-    app.ani_target_override = None;
     sync_watching_to_master(app, syst);
 }
 
@@ -193,7 +190,6 @@ pub(super) fn commit_side_change(app: &mut App, syst: &mut SYST) {
 pub(super) fn load_channel_num(app: &mut App, num: u16) {
     let ch = app.storage.read_channel(num);
     app.sides[app.master].load_channel(num, &ch);
-    app.ani_target_override = None;
 }
 
 pub(super) fn refresh_channel_display(app: &mut App, num: u16) {

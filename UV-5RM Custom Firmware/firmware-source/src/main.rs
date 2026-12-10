@@ -16,7 +16,7 @@ use cortex_m_rt::entry;
 use panic_halt as _;
 
 use device::radio::{
-    AniConfig, ChannelConfig, Modulation, Power, Radio, SubAudio,
+    ChannelConfig, Modulation, Power, Radio, SubAudio,
 };
 use drivers::fd6818b::Fd6818;
 use drivers::norflash::NorFlash;
@@ -324,8 +324,7 @@ fn main() -> ! {
     };
 
     // FIXME: placeholder
-    let ani = AniConfig::from_raw([0, 0, 0], 0);
-    let radio = Radio::new(rfic, &dp.gpioa, &dp.gpiob, &dp.adc, cfg, ani);
+    let radio = Radio::new(rfic, &dp.gpioa, &dp.gpiob, &dp.adc, cfg);
 
     board::init_rda5807_scl_pin(&dp.gpioc);
     let fm_radio = device::fm_radio::FmRadio::new(&dp.gpioa, &dp.gpioc);
@@ -370,13 +369,6 @@ fn main() -> ! {
     }
 
     if boot_mode != 0 {
-        if app.settings().boot_sound_enabled {
-            let tune = app.settings().boot_tune;
-            app.radio_mut().play_boot_tune(&mut cp.SYST, &tune, |_| {
-                board::read_power_key(&dp.gpiob)
-            });
-        }
-
         let mut remaining_ms: u32 = 1000;
         let mut glitch: Option<u16> = None;
         while remaining_ms > 0 {
@@ -455,10 +447,15 @@ fn main() -> ! {
         }
 
         let running_app = matches!(app.mode(), app::Mode::External(_));
+        let spectrum = app.mode() == app::Mode::Spectrum;
+        if spectrum {
+            app.poll_spectrum(&mut cp.SYST);
+        }
 
         if fast_tick % 5 == 0 {
             let rx_active = app.rssi_open() || app.audio_open();
             if !app.is_transmitting()
+                && !spectrum
                 && (!running_app || app::overlay::app_holds_rx())
             {
                 app.poll_squelch(&mut cp.SYST, 2);
@@ -497,6 +494,7 @@ fn main() -> ! {
             if !app.is_transmitting()
                 && !app.power_save_is_asleep()
                 && !running_app
+                && !spectrum
             {
                 let rssi = app.radio_mut().rssi(&mut cp.SYST);
                 app.set_rssi_raw(rssi as u8);
