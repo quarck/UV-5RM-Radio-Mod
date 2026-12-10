@@ -601,6 +601,12 @@ impl<'a> App<'a> {
         side_ops::sync_watching_to_master(self, syst);
     }
 
+    /// Tune the RF chip to the master side and start receiving. `new()` only
+    /// records the channel settings, so call this once after boot.
+    pub fn start_rx(&mut self, syst: &mut SYST) {
+        self.sync_watching_to_master(syst);
+    }
+
     // radio sync
     fn push_watching_config(&mut self) {
         side_ops::push_watching_config(self);

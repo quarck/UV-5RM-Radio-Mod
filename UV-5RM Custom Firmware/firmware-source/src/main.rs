@@ -411,6 +411,12 @@ fn main() -> ! {
         backlight.on();
     }
 
+    // Until now the RF chip has only had its init and, with the boot tune on,
+    // a bare rx_on(): no frequency, bandwidth, squelch or band switch, so the
+    // receiver heard static until something retuned it. Tune it properly
+    // here, after the boot tune has finished with the chip.
+    app.start_rx(&mut cp.SYST);
+
     let mut ui_state = ui::UiState::new();
 
     let mut cps_handshake = cps::HandshakeDetector::new();
