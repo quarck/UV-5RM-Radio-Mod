@@ -66,6 +66,8 @@ pub(super) struct Cache {
     rx_status: [Option<RxStatusState>; 2],
     tx_elapsed: Option<u32>,
     meter: Option<MeterState>,
+    /// Uptime (100us units) of the last live receive meter redraw.
+    meter_at: u32,
 }
 
 impl Cache {
@@ -76,6 +78,7 @@ impl Cache {
             rx_status: [None, None],
             tx_elapsed: None,
             meter: None,
+            meter_at: 0,
         }
     }
 }
@@ -375,7 +378,7 @@ where
             did_full_redraw,
         );
     }
-    draw_meter(lcd, app, &mut cache.meter, did_full_redraw);
+    draw_meter(lcd, app, &mut cache.meter, &mut cache.meter_at, did_full_redraw);
 }
 
 fn draw_overlay<D>(lcd: &mut D, label: &str, color: Rgb565)
@@ -553,11 +556,9 @@ fn draw_rx_status<D>(
     let text_kind = if transmitting_here {
         RxStatusText::Tx
     } else if is_watching && (app.is_monitor() || app.rssi_open()) {
-        if app.rx_blink_on() {
-            RxStatusText::Rx
-        } else {
-            RxStatusText::None
-        }
+        // Steady, not blinking: every screen update is heard as a click in
+        // the receive audio.
+        RxStatusText::Rx
     } else if app.last_signal_side() == Some(i) {
         RxStatusText::LastSignal
     } else {
@@ -978,10 +979,15 @@ fn meter_state(app: &app::App) -> MeterState {
     }
 }
 
+/// While receiving, the live meter redraws at most this often (100us units):
+/// every screen update is heard as a click in the receive audio.
+const METER_RX_INTERVAL: u32 = 10_000;
+
 fn draw_meter<D>(
     lcd: &mut D,
     app: &app::App,
     last: &mut Option<MeterState>,
+    last_at: &mut u32,
     force: bool,
 ) where
     D: DrawTarget<Color = Rgb565>,
@@ -990,6 +996,18 @@ fn draw_meter<D>(
     let prev = *last;
     if !force && prev == Some(state) {
         return;
+    }
+    let live_rx = |s: &MeterState| s.live && !s.tx;
+    let now = crate::hal::uptime::now32();
+    if !force
+        && live_rx(&state)
+        && prev.is_some_and(|p| live_rx(&p))
+        && now.wrapping_sub(*last_at) < METER_RX_INTERVAL
+    {
+        return;
+    }
+    if live_rx(&state) {
+        *last_at = now;
     }
     *last = Some(state);
 
