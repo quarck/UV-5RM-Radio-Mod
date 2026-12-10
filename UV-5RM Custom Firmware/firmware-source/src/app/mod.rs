@@ -64,14 +64,6 @@ pub fn s_meter_level_of(dbm: i32) -> u8 {
     }
 }
 
-pub fn s_meter_s_number_of(dbm: i32) -> u8 {
-    map((-dbm).clamp(53, 141), 141, 93, 1, 9).clamp(1, 9) as u8
-}
-
-pub fn s_meter_over_s9_of(dbm: i32) -> i32 {
-    (93 - (-dbm).clamp(53, 141)).max(0)
-}
-
 pub const BATTERY_CAL_REFERENCE_CV: u16 = 760;
 
 const RTONE_HZ_DIV_10: [u16; 4] = [100, 145, 175, 210];
@@ -745,14 +737,6 @@ impl<'a> App<'a> {
 
     pub fn s_meter_level(&self) -> u8 {
         s_meter_level_of(self.rssi_dbm())
-    }
-
-    pub fn s_meter_s_number(&self) -> u8 {
-        s_meter_s_number_of(self.rssi_dbm())
-    }
-
-    pub fn s_meter_over_s9_dbm(&self) -> i32 {
-        s_meter_over_s9_of(self.rssi_dbm())
     }
 
     pub fn mic_level(&self) -> u8 {

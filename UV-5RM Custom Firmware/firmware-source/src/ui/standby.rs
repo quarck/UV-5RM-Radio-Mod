@@ -65,6 +65,8 @@ pub(super) struct Cache {
     battery: Option<(u8, u16)>,
     rx_status: [Option<RxStatusState>; 2],
     tx_elapsed: Option<u32>,
+    /// Uptime (100us units) of the last battery redraw.
+    battery_at: u32,
     meter: Option<MeterState>,
     /// Uptime (100us units) of the last live receive meter redraw.
     meter_at: u32,
@@ -77,6 +79,7 @@ impl Cache {
             battery: None,
             rx_status: [None, None],
             tx_elapsed: None,
+            battery_at: 0,
             meter: None,
             meter_at: 0,
         }
@@ -99,11 +102,11 @@ struct RxStatusState {
 #[derive(Clone, Copy, PartialEq)]
 struct MeterState {
     tx: bool,
+    /// TX: mic bar segments. RX: S step, 1-9 = S1-S9, 10-13 = S9+10..+40.
     level: u8,
     live: bool,
-    dbm: Option<i32>,
-    s_number: u8,
-    over_s9: i32,
+    /// RX: false when there is no reading to show ("--").
+    reading: bool,
     side: Option<u8>,
 }
 
@@ -367,7 +370,13 @@ where
 
     cache.structural = Some(snap);
 
-    draw_battery(lcd, app, &mut cache.battery, did_full_redraw);
+    draw_battery(
+        lcd,
+        app,
+        &mut cache.battery,
+        &mut cache.battery_at,
+        did_full_redraw,
+    );
     for i in 0..2usize {
         draw_rx_status(
             lcd,
@@ -478,10 +487,15 @@ fn draw_tx_timer<D>(
     draw_flags(lcd, app);
 }
 
+/// The battery readout redraws at most this often (100us units): every screen
+/// update is heard as a click in the receive audio.
+const BATTERY_INTERVAL: u32 = 600_000;
+
 fn draw_battery<D>(
     lcd: &mut D,
     app: &app::App,
     last: &mut Option<(u8, u16)>,
+    last_at: &mut u32,
     force: bool,
 ) where
     D: DrawTarget<Color = Rgb565>,
@@ -490,6 +504,14 @@ fn draw_battery<D>(
     if !force && *last == Some(state) {
         return;
     }
+    let now = crate::hal::uptime::now32();
+    if !force
+        && last.is_some()
+        && now.wrapping_sub(*last_at) < BATTERY_INTERVAL
+    {
+        return;
+    }
+    *last_at = now;
     *last = Some(state);
     let (bars, cv) = state;
 
@@ -936,23 +958,18 @@ fn meter_state(app: &app::App) -> MeterState {
             tx: true,
             level,
             live: true,
-            dbm: None,
-            s_number: 0,
-            over_s9: 0,
+            reading: false,
             side: None,
         };
     }
 
     let dual = app.dual_standby_enabled();
     if app.audio_open() {
-        let dbm = app.rssi_dbm();
         MeterState {
             tx: false,
             level: app.s_meter_level(),
             live: true,
-            dbm: Some(dbm),
-            s_number: app.s_meter_s_number(),
-            over_s9: app.s_meter_over_s9_dbm(),
+            reading: true,
             side: dual.then(|| app.watching_index() as u8),
         }
     } else {
@@ -961,27 +978,24 @@ fn meter_state(app: &app::App) -> MeterState {
                 tx: false,
                 level: app::s_meter_level_of(dbm),
                 live: false,
-                dbm: Some(dbm),
-                s_number: 0,
-                over_s9: 0,
+                reading: true,
                 side: dual.then_some(side as u8),
             },
             None => MeterState {
                 tx: false,
                 level: 0,
                 live: false,
-                dbm: None,
-                s_number: 0,
-                over_s9: 0,
+                reading: false,
                 side: None,
             },
         }
     }
 }
 
-/// While receiving, the live meter redraws at most this often (100us units):
-/// every screen update is heard as a click in the receive audio.
-const METER_RX_INTERVAL: u32 = 10_000;
+/// While receiving, the live meter redraws only when the S step changes, and
+/// at most this often (100us units): every screen update is heard as a click
+/// in the receive audio.
+const METER_RX_INTERVAL: u32 = 50_000;
 
 fn draw_meter<D>(
     lcd: &mut D,
@@ -1014,14 +1028,8 @@ fn draw_meter<D>(
     let mode_changed = force || prev.map_or(true, |p| p.tx != state.tx);
     let text_changed = mode_changed
         || prev.map_or(true, |p| {
-            (p.dbm, p.s_number, p.over_s9, p.live, p.side)
-                != (
-                    state.dbm,
-                    state.s_number,
-                    state.over_s9,
-                    state.live,
-                    state.side,
-                )
+            (p.level, p.reading, p.live, p.side)
+                != (state.level, state.reading, state.live, state.side)
         });
     let level_changed = mode_changed
         || prev
@@ -1060,20 +1068,12 @@ fn draw_meter<D>(
         if let Some(side) = state.side {
             line.write_str(if side == 0 { "A " } else { "B " }).ok();
         }
-        match state.dbm {
-            None => {
-                line.write_str("--").ok();
-            }
-            Some(dbm) => {
-                write!(line, "{dbm}dBm").ok();
-                if state.live {
-                    if state.over_s9 > 0 {
-                        write!(line, " +{}", state.over_s9).ok();
-                    } else {
-                        write!(line, " S{}", state.s_number).ok();
-                    }
-                }
-            }
+        if !state.reading {
+            line.write_str("--").ok();
+        } else if state.level <= 9 {
+            write!(line, "S{}", state.level).ok();
+        } else {
+            write!(line, "S9+{}", (state.level - 9) as u16 * 10).ok();
         }
         text(
             lcd,
