@@ -50,10 +50,10 @@ const SCAN_STEPS_HZ: [u32; 15] = [
     10, 100, 500, 1_000, 2_500, 5_000, 6_250, 8_330, 10_000, 12_500, 15_000,
     20_000, 25_000, 50_000, 100_000,
 ];
-const DEFAULT_SCAN_STEP_INDEX: u8 = 8; // 10 kHz
+const DEFAULT_SCAN_STEP_INDEX: u8 = 9; // 12.5 kHz
 
 const STEPS_COUNT_TABLE: [u16; 4] = [128, 64, 32, 16];
-const DEFAULT_STEPS_INDEX: u8 = 1; // 64 bins
+const DEFAULT_STEPS_INDEX: u8 = 0; // 128 bins
 
 const PAN_STEP_MIN_HZ: u32 = 100_000;
 const PAN_STEP_MAX_HZ: u32 = 2_000_000;
