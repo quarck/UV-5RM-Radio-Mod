@@ -363,7 +363,10 @@ const REG_AF_FILTER: u8 = 0x2B;
 /// 0x0300 = disable Rx de-emphasis + Rx 3kHz LPF
 /// 0x0500 = disable Rx de-emphasis + Rx 300Hz HPF
 /// 0x0400 = disable Rx 300Hz HPF only
-const AF_FILTER_RX_VALUE: u16 = 0x0300;
+/// Stock value, as the BK4829 driver in uv-k1-k5v3-firmware-custom uses for
+/// normal RX: de-emphasis and the 3 kHz low-pass on. 0x0300 turned both off,
+/// which made RX audio harsher.
+const AF_FILTER_RX_VALUE: u16 = 0x0000;
 
 /// REG 0x47: audio-out routing. Base value 0x6040 ORed with one of the
 /// state bitfields below -- confirmed against the *stock* K6/5RH firmware's
