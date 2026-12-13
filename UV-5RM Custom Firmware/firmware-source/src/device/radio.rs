@@ -462,15 +462,6 @@ impl<'a> Radio<'a> {
         self.fd6818.set_squelch_level(syst, self.cfg.freq_hz, level);
     }
 
-    /// Signal level (raw RSSI, 1 dB steps) at which the squelch setting
-    /// opens at `freq_hz`; `None` at squelch 0, which is always open.
-    pub fn squelch_open_rssi(&self, freq_hz: u32) -> Option<u8> {
-        if self.sql_level == 0 {
-            return None;
-        }
-        Some(self.fd6818.squelch_thresholds(freq_hz, self.sql_level).0 / 2)
-    }
-
     pub fn set_tail_elimination(&mut self, enabled: bool) {
         self.tail_elimination = enabled;
     }

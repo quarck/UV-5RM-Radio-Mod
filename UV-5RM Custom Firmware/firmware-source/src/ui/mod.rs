@@ -139,15 +139,6 @@ impl<const N: usize> TextBuf<N> {
     pub fn u0(&mut self, v: u32, width: u8) -> &mut Self {
         self.num(v, width, b'0', 10)
     }
-
-    /// Signed decimal.
-    #[inline(always)]
-    pub fn i(&mut self, v: i32) -> &mut Self {
-        if v < 0 {
-            self.ch(b'-');
-        }
-        self.u(v.unsigned_abs())
-    }
 }
 
 pub struct UiState {

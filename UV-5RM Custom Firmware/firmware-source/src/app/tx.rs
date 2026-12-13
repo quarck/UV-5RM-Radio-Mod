@@ -15,10 +15,6 @@ pub(super) fn set_ptt(app: &mut App, syst: &mut SYST, pressed: bool) {
     if pressed && !app.transmitting {
         // An overlay app owns the radio config while it runs, so reloading
         // the VFO side config here would undo it.
-        // PTT leaves the spectrum and transmits on the master VFO.
-        if app.mode == Mode::Spectrum {
-            super::spectrum::exit(app, syst);
-        }
         let external = matches!(app.mode, Mode::External(_));
         if app.mode != Mode::Standby && !external {
             return;

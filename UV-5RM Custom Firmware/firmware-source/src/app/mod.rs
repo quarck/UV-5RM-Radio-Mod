@@ -9,7 +9,6 @@ mod scan;
 mod settings;
 mod side;
 mod side_ops;
-pub(crate) mod spectrum;
 mod tx;
 
 use convert::*;
@@ -79,8 +78,6 @@ pub enum Mode {
     RangeInput,
     /// running external app from spi flash
     External(u8),
-    /// spectrum bars in the lower half of the main screen
-    Spectrum,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -159,7 +156,6 @@ pub struct App<'a> {
     bl_idle_ticks: u16,
 
     scan: scan::ScanState,
-    spectrum: spectrum::SpectrumState,
 
     /// fm radio chip drvier
     /// keep for overlay::api_fm_*
@@ -354,7 +350,6 @@ impl<'a> App<'a> {
             bl_idle_ticks: settings.backlight_time as u16
                 * BACKLIGHT_STEP_TICKS,
             scan: scan::ScanState::new(),
-            spectrum: spectrum::SpectrumState::new(),
             fm_radio,
             utc_secs: bf5rh_abi::UTC_NOT_SET,
             utc_frac: 0,
@@ -887,12 +882,6 @@ impl<'a> App<'a> {
         self.radio.poll_squelch(syst, db);
     }
 
-    pub fn poll_spectrum(&mut self, syst: &mut SYST) {
-        spectrum::poll(self, syst);
-    }
-    pub fn spectrum(&self) -> &spectrum::SpectrumState {
-        &self.spectrum
-    }
     pub fn poll_scan(&mut self, syst: &mut SYST) {
         scan::poll(self, syst);
     }

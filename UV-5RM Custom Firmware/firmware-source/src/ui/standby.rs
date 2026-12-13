@@ -69,7 +69,6 @@ pub(super) struct Cache {
     meter: Option<MeterState>,
     /// Uptime (100us units) of the last live receive meter redraw.
     meter_at: u32,
-    spectrum: SpectrumCache,
 }
 
 impl Cache {
@@ -82,7 +81,6 @@ impl Cache {
             battery_at: 0,
             meter: None,
             meter_at: 0,
-            spectrum: SpectrumCache::new(),
         }
     }
 }
@@ -222,15 +220,11 @@ fn text_right<D>(
     text(lcd, s, font, SCREEN_W - RIGHT_MARGIN - w, baseline, color);
 }
 
-/// Where side `i` is drawn, or `None` when it isn't: in spectrum mode only
-/// the master VFO is shown, in the top half.
-fn side_top(app: &app::App, i: usize) -> Option<i32> {
-    if app.mode() == app::Mode::Spectrum {
-        (i == app.master_index()).then_some(BAND_TOP0)
-    } else if i == 0 {
-        Some(BAND_TOP0)
+fn band_top(i: usize) -> i32 {
+    if i == 0 {
+        BAND_TOP0
     } else {
-        Some(BAND_TOP1)
+        BAND_TOP1
     }
 }
 
@@ -242,19 +236,14 @@ where
     fill(lcd, 0, 0, SCREEN_W, STATUS_HEIGHT, STATUS_BG);
     fill(lcd, 0, STATUS_HEIGHT, SCREEN_W, 1, ACCENT);
     fill(lcd, 0, BAND_TOP1 - 1, SCREEN_W, 1, HAIR);
-    if app.mode() != app::Mode::Spectrum {
-        fill(lcd, MARGIN, METER_RULE_Y, SCREEN_W - 2 * MARGIN, 1, HAIR);
-    }
+    fill(lcd, MARGIN, METER_RULE_Y, SCREEN_W - 2 * MARGIN, 1, HAIR);
 
     draw_flags(lcd, app);
     for i in 0..2 {
-        let Some(top) = side_top(app, i) else {
-            continue;
-        };
-        draw_stripe(lcd, snap, i, top);
-        draw_row1(lcd, app, i, top);
-        draw_row2(lcd, app, i, top);
-        draw_row3(lcd, app, i, top);
+        draw_stripe(lcd, snap, i);
+        draw_row1(lcd, app, i, band_top(i));
+        draw_row2(lcd, app, i, band_top(i));
+        draw_row3(lcd, app, i, band_top(i));
     }
 
     if app.tx_prohibited() {
@@ -306,9 +295,7 @@ where
         }
 
         for i in 0..2usize {
-            let Some(top) = side_top(app, i) else {
-                continue;
-            };
+            let top = band_top(i);
             let p = &prev.sides[i];
             let s = &snap.sides[i];
             let is_master = i == snap.master_index;
@@ -316,7 +303,7 @@ where
             let s_tx_here = snap.is_transmitting && i == snap.master_index;
 
             if master_changed || p_tx_here != s_tx_here {
-                draw_stripe(lcd, &snap, i, top);
+                draw_stripe(lcd, &snap, i);
             }
 
             let row1_input_changed = if is_master {
@@ -390,29 +377,16 @@ where
         did_full_redraw,
     );
     for i in 0..2usize {
-        let Some(top) = side_top(app, i) else {
-            continue;
-        };
         draw_rx_status(
             lcd,
             app,
             i,
-            top,
+            band_top(i),
             &mut cache.rx_status[i],
             did_full_redraw,
         );
     }
-    if app.mode() == app::Mode::Spectrum {
-        draw_spectrum(lcd, app, &mut cache.spectrum, did_full_redraw);
-    } else {
-        draw_meter(
-            lcd,
-            app,
-            &mut cache.meter,
-            &mut cache.meter_at,
-            did_full_redraw,
-        );
-    }
+    draw_meter(lcd, app, &mut cache.meter, &mut cache.meter_at, did_full_redraw);
 }
 
 fn draw_overlay<D>(lcd: &mut D, label: &str, color: Rgb565)
@@ -571,7 +545,7 @@ fn draw_battery<D>(
 
 // bands
 
-fn draw_stripe<D>(lcd: &mut D, snap: &Snapshot, i: usize, top: i32)
+fn draw_stripe<D>(lcd: &mut D, snap: &Snapshot, i: usize)
 where
     D: DrawTarget<Color = Rgb565>,
 {
@@ -583,7 +557,7 @@ where
     } else {
         HAIR
     };
-    fill(lcd, 0, top, STRIPE_W, BAND_HEIGHT, color);
+    fill(lcd, 0, band_top(i), STRIPE_W, BAND_HEIGHT, color);
 }
 
 fn draw_rx_status<D>(
@@ -1122,141 +1096,5 @@ fn draw_meter<D>(
                 draw_seg(lcd, S_METER_BAR_X, base_y, state.level - 1, None);
             }
         }
-    }
-}
-
-// Spectrum mode: the lower half of the screen shows one bar per channel.
-
-const SPEC_LABEL_TOP: i32 = BAND_TOP1;
-const SPEC_LABEL_H: i32 = 11;
-/// Bottom row of the bars, 3 px above the bottom of the screen.
-const SPEC_BASE_Y: i32 = SCREEN_H - 4;
-const SPEC_BAR_H: i32 = SPEC_BASE_Y - (SPEC_LABEL_TOP + SPEC_LABEL_H);
-/// Raw RSSI (dBm + 170) at the bottom of the bars, and the dB range shown:
-/// below -120 dBm shows as -120, above -60 as -60.
-const SPEC_FLOOR_RAW: i32 = 50; // -120 dBm
-const SPEC_RANGE_DB: i32 = 60; // up to -60 dBm
-const YELLOW: Rgb565 = Rgb565::new(31, 63, 0);
-const SPEC_HOT: u8 = 0x80;
-const SPEC_BAR_DIM: Rgb565 = Rgb565::new(0, 30, 4);
-
-pub(super) struct SpectrumCache {
-    /// Drawn height of each bar, `SPEC_HOT` set when drawn at or above the
-    /// opening level.
-    bars: [u8; app::spectrum::BARS],
-    /// Opening level the dotted line was drawn at.
-    level: Option<u8>,
-    /// (listening, opening level) the label line shows.
-    label: Option<(u8, u8)>,
-}
-
-impl SpectrumCache {
-    const fn new() -> Self {
-        SpectrumCache {
-            bars: [0; app::spectrum::BARS],
-            level: None,
-            label: None,
-        }
-    }
-}
-
-fn spec_height(raw: u8) -> i32 {
-    (raw as i32 - SPEC_FLOOR_RAW).clamp(0, SPEC_RANGE_DB) * SPEC_BAR_H
-        / SPEC_RANGE_DB
-}
-
-fn push_mhz(t: &mut TextBuf<16>, hz: u32) {
-    t.u(hz / 1_000_000).s(".").u0(hz / 100 % 10_000, 4);
-}
-
-fn draw_spectrum<D>(
-    lcd: &mut D,
-    app: &app::App,
-    cache: &mut SpectrumCache,
-    force: bool,
-) where
-    D: DrawTarget<Color = Rgb565>,
-{
-    use app::spectrum::{BARS, LISTEN_MAIN, LISTEN_NONE};
-    let sp = app.spectrum();
-    if force {
-        *cache = SpectrumCache::new();
-    }
-
-    // Label line: band edges, and the opening level or what is heard.
-    // Redrawn only when it changes: every screen update is a click in the
-    // audio.
-    let label = (sp.listening, sp.open_level);
-    if cache.label != Some(label) {
-        cache.label = Some(label);
-        fill(lcd, 0, SPEC_LABEL_TOP, SCREEN_W, SPEC_LABEL_H, BG);
-        let baseline = SPEC_LABEL_TOP + FONT_6X10.baseline as i32 + 1;
-        let mut t: TextBuf<16> = TextBuf::new();
-        push_mhz(&mut t, sp.start_hz);
-        text(lcd, t.as_str(), &FONT_5X8, 0, baseline, DIM);
-        let mut t: TextBuf<16> = TextBuf::new();
-        push_mhz(&mut t, sp.freq_of(BARS as u8 - 1));
-        text_right(lcd, t.as_str(), &FONT_5X8, baseline, DIM);
-        // In the middle: the opening level, or in yellow the frequency
-        // being heard.
-        let mut t: TextBuf<16> = TextBuf::new();
-        let (font, color) = if sp.listening == LISTEN_NONE {
-            t.s("SQ").i(sp.open_level as i32 - 170);
-            (&FONT_5X8, AMBER)
-        } else {
-            let hz = if sp.listening == LISTEN_MAIN {
-                app.side_freq_hz(app.master_index())
-            } else {
-                sp.freq_of(sp.listening)
-            };
-            push_mhz(&mut t, hz);
-            (&FONT_6X10, YELLOW)
-        };
-        let w = t.as_str().len() as i32 * font.character_size.width as i32;
-        text(lcd, t.as_str(), font, (SCREEN_W - w) / 2, baseline, color);
-    }
-
-    // The bars stay frozen while audio is open.
-    if sp.listening != LISTEN_NONE {
-        return;
-    }
-
-    let level_y = SPEC_BASE_Y - spec_height(sp.open_level);
-    if cache.level != Some(sp.open_level) {
-        // Dotted opening level in the gaps between bars.
-        let old_y = cache
-            .level
-            .map(|l| SPEC_BASE_Y - spec_height(l));
-        for i in 0..BARS as i32 {
-            let x = 2 * i + 1;
-            if let Some(y) = old_y {
-                fill(lcd, x, y, 1, 1, BG);
-            }
-            fill(lcd, x, level_y, 1, 1, ALERT);
-        }
-        cache.level = Some(sp.open_level);
-        cache.bars = [SPEC_HOT | 0x7F; BARS]; // recolour every bar
-    }
-
-    let master_freq = app.side_freq_hz(app.master_index());
-    for i in 0..BARS {
-        let raw = sp.bars[i];
-        let h = spec_height(raw);
-        let hot = raw >= sp.open_level;
-        let code = h as u8 | if hot { SPEC_HOT } else { 0 };
-        if cache.bars[i] == code {
-            continue;
-        }
-        cache.bars[i] = code;
-        let x = 2 * i as i32;
-        let color = if sp.freq_of(i as u8) == master_freq {
-            AMBER
-        } else if hot {
-            GREEN
-        } else {
-            SPEC_BAR_DIM
-        };
-        fill(lcd, x, SPEC_BASE_Y - SPEC_BAR_H + 1, 1, SPEC_BAR_H - h, BG);
-        fill(lcd, x, SPEC_BASE_Y - h + 1, 1, h, color);
     }
 }

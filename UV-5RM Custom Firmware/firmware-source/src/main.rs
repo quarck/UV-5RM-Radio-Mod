@@ -447,15 +447,10 @@ fn main() -> ! {
         }
 
         let running_app = matches!(app.mode(), app::Mode::External(_));
-        let spectrum = app.mode() == app::Mode::Spectrum;
-        if spectrum {
-            app.poll_spectrum(&mut cp.SYST);
-        }
 
         if fast_tick % 5 == 0 {
             let rx_active = app.rssi_open() || app.audio_open();
             if !app.is_transmitting()
-                && !spectrum
                 && (!running_app || app::overlay::app_holds_rx())
             {
                 app.poll_squelch(&mut cp.SYST, 2);
@@ -494,7 +489,6 @@ fn main() -> ! {
             if !app.is_transmitting()
                 && !app.power_save_is_asleep()
                 && !running_app
-                && !spectrum
             {
                 let rssi = app.radio_mut().rssi(&mut cp.SYST);
                 app.set_rssi_raw(rssi as u8);
