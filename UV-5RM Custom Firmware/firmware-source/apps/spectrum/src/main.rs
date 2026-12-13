@@ -36,6 +36,8 @@ const LINE1_Y: i16 = 110;
 const LINE2_Y: i16 = 119;
 
 const WF_POOL: usize = 1024;
+/// Sweeps per waterfall row: each row shows the strongest of this many.
+const WF_SWEEPS_PER_ROW: u8 = 2;
 
 const WF_FLOOR_HEADROOM_DB: u16 = 6;
 
@@ -146,6 +148,8 @@ struct State {
 
     wf_head: u8,
     wf_fill: u8,
+    /// Sweeps already in the newest row.
+    wf_merged: u8,
 
     dirty: bool,
     status_dirty: bool,
@@ -194,6 +198,7 @@ static mut STATE: State = State {
     peak_y: [GRAPH_BOTTOM as u8; SCREEN_W],
     wf_head: 0,
     wf_fill: 0,
+    wf_merged: 0,
     dirty: true,
     status_dirty: false,
     full_redraw: true,
@@ -284,6 +289,7 @@ impl State {
         self.parked_floor_raw = 0;
         self.wf_head = 0;
         self.wf_fill = 0;
+        self.wf_merged = 0;
         self.reset_histogram();
         self.dirty = true;
     }
@@ -304,12 +310,19 @@ impl State {
         let bins = self.bins() as usize;
         let rows = self.wf_rows();
         let stride = self.wf_stride();
-        let head = (self.wf_head as usize + 1) % rows;
-        self.wf_head = head as u8;
-        if (self.wf_fill as usize) < rows {
-            self.wf_fill += 1;
+        // Start a new row, or fold this sweep into the newest one, keeping
+        // the stronger of the two at each bin.
+        let merge = self.wf_merged > 0 && self.wf_merged < WF_SWEEPS_PER_ROW;
+        if merge {
+            self.wf_merged += 1;
+        } else {
+            self.wf_merged = 1;
+            self.wf_head = ((self.wf_head as usize + 1) % rows) as u8;
+            if (self.wf_fill as usize) < rows {
+                self.wf_fill += 1;
+            }
         }
-        let base = head * stride;
+        let base = self.wf_head as usize * stride;
         let wf = wf();
         let lo = self.floor_raw.saturating_sub(WF_FLOOR_HEADROOM_DB);
         let hi = dbm_to_rssi(self.rssi_ceiling).max(lo + 1);
@@ -322,6 +335,8 @@ impl State {
                 (((v - lo) as u32 * 15 / span).min(15)) as u8
             };
             let b = &mut wf[base + i / 2];
+            let old = if i & 1 == 0 { *b & 0x0F } else { *b >> 4 };
+            let idx = if merge { idx.max(old) } else { idx };
             *b = if i & 1 == 0 {
                 (*b & 0xF0) | idx
             } else {
