@@ -50,10 +50,16 @@ const SCAN_STEPS_HZ: [u32; 15] = [
     10, 100, 500, 1_000, 2_500, 5_000, 6_250, 8_330, 10_000, 12_500, 15_000,
     20_000, 25_000, 50_000, 100_000,
 ];
-const DEFAULT_SCAN_STEP_INDEX: u8 = 9; // 12.5 kHz
+const DEFAULT_SCAN_STEP_INDEX: u8 = 12; // 25 kHz
 
 const STEPS_COUNT_TABLE: [u16; 4] = [128, 64, 32, 16];
-const DEFAULT_STEPS_INDEX: u8 = 0; // 128 bins
+const DEFAULT_STEPS_INDEX: u8 = 1; // 64 bins
+
+/// Channel raster that a wide bin is split into before auto-listen opens
+/// audio: a bin whose step is a multiple of this is measured midway between
+/// its channels, then each channel is measured on its own with the narrow
+/// filter and audio opens on the strongest.
+const CHANNEL_HZ: u32 = 12_500;
 
 const PAN_STEP_MIN_HZ: u32 = 100_000;
 const PAN_STEP_MAX_HZ: u32 = 2_000_000;
@@ -124,6 +130,7 @@ struct State {
     auto_listen: bool,
     listening: bool,
     listen_bin: u16,
+    listen_hz: u32,
     listen_max_raw: u16,
     listen_above_100us: u32,
     listen_rssi: u16,
@@ -174,6 +181,7 @@ static mut STATE: State = State {
     auto_listen: false,
     listening: false,
     listen_bin: 0,
+    listen_hz: 0,
     listen_max_raw: 0,
     listen_above_100us: 0,
     listen_rssi: 0,
@@ -241,6 +249,23 @@ impl State {
 
     fn freq_at(&self, pos: u16) -> u32 {
         self.window_start_hz + pos as u32 * self.scan_step_hz()
+    }
+
+    /// How many `CHANNEL_HZ` channels a bin holds: 1 unless the step is a
+    /// larger multiple of `CHANNEL_HZ`.
+    fn sub_channels(&self) -> u32 {
+        let step = self.scan_step_hz();
+        if step > CHANNEL_HZ && step % CHANNEL_HZ == 0 {
+            step / CHANNEL_HZ
+        } else {
+            1
+        }
+    }
+
+    /// Where bin `pos` is measured: midway between its channels, so with the
+    /// wide filter each of them sits as close to the centre as it can.
+    fn probe_freq_at(&self, pos: u16) -> u32 {
+        self.freq_at(pos) + (self.sub_channels() - 1) * CHANNEL_HZ / 2
     }
 
     fn centre_window(&mut self, centre_hz: u32) {
@@ -466,18 +491,39 @@ fn tick(api: &Api, _dt_100us: u32) -> AppResult {
                 st.sweep_max.max(st.noise_max_raw.saturating_sub(1));
         }
         if latch {
-            let freq = st.freq_at(st.sweep_max_bin);
             let bin = st.sweep_max_bin;
-            start_listening(api, st, bin, freq);
+            let (freq, wide) = pick_channel(api, st, bin);
+            start_listening(api, st, bin, freq, wide);
         }
         st.reset_histogram();
     }
     AppResult::Continue
 }
 
+/// The frequency to listen on in bin `bin`, and whether to use the wide
+/// filter: a bin of several channels is measured channel by channel with
+/// the narrow filter, and the strongest wins.
+fn pick_channel(api: &Api, st: &State, bin: u16) -> (u32, bool) {
+    let n = st.sub_channels();
+    if n == 1 {
+        return (st.freq_at(bin), true);
+    }
+    let mut best = (st.freq_at(bin), 0u16);
+    for k in 0..n {
+        let freq = st.freq_at(bin) + k * CHANNEL_HZ;
+        (api.retune_rx)(freq, false);
+        dwell(api, st.dwell_100us);
+        let rssi = (api.read_rssi)();
+        if k == 0 || rssi > best.1 {
+            best = (freq, rssi);
+        }
+    }
+    (best.0, false)
+}
+
 fn step_scan(api: &Api, st: &mut State) {
     let pos = st.scan_pos;
-    let freq = st.freq_at(pos);
+    let freq = st.probe_freq_at(pos);
 
     if st.rssi_bins[pos as usize] != BLACKLIST_SENTINEL {
         (api.retune_rx)(freq, true);
@@ -511,17 +557,24 @@ fn step_scan(api: &Api, st: &mut State) {
     }
 }
 
-fn start_listening(api: &Api, st: &mut State, bin: u16, freq: u32) {
+fn start_listening(
+    api: &Api,
+    st: &mut State,
+    bin: u16,
+    freq: u32,
+    wide: bool,
+) {
     let now = (api.uptime_100us)();
     st.listening = true;
     st.listen_bin = bin;
+    st.listen_hz = freq;
     st.listen_max_raw = 0;
     st.listen_above_100us = now;
     st.listen_start_100us = now;
     // Shown once: the status stays frozen while listening (see poll_listen).
     st.listen_rssi = st.rssi_bins[bin as usize];
     st.status_dirty = true;
-    (api.retune_rx)(freq, true);
+    (api.retune_rx)(freq, wide);
     (api.set_af_out)(true);
 }
 
@@ -964,7 +1017,7 @@ fn draw_status(api: &Api, st: &State) {
         text_line(api, LINE1_Y, &line1, MARKER);
     } else if st.listening {
         line1.s(b"RX ");
-        line1.freq(api, st.freq_at(st.listen_bin));
+        line1.freq(api, st.listen_hz);
         line1.ch(b' ');
         line1.i(api, rssi_to_dbm(st.listen_rssi));
         line1.s(b"dBm");
